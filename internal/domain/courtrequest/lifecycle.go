@@ -5,17 +5,31 @@ import (
 	"time"
 )
 
-func (value CourtRequest) CanTransition(next Status) bool { return next.Valid() }
+func (value CourtRequest) CanTransition(next Status) bool {
+	if value.Status == next {
+		return true
+	}
+	switch value.Status {
+	case StatusReceived:
+		return next == StatusValidated
+	case StatusValidated:
+		return next == StatusFulfilled
+	case StatusFulfilled:
+		return next == StatusRejected
+	case StatusRejected:
+		return next == StatusWithdrawn
+	default:
+		return false
+	}
+}
 
 func (value CourtRequest) Transition(next Status, now time.Time) (CourtRequest, error) {
-	if !next.Valid() {
-		return CourtRequest{}, fault.New(fault.CodeInvalid, "courtrequest.transition", "target status is invalid")
+	validation := newTransitionValidation(value.Status, next, value.UpdatedAt, now)
+	if err := validation.Validate(); err != nil {
+		return CourtRequest{}, err
 	}
 	if !value.CanTransition(next) {
-		return CourtRequest{}, fault.New(fault.CodePrecondition, "courtrequest.transition", "status transition is not allowed")
-	}
-	if now.IsZero() || now.Before(value.UpdatedAt) {
-		return CourtRequest{}, fault.New(fault.CodeInvalid, "courtrequest.transition", "transition time is invalid")
+		return CourtRequest{}, fault.New(fault.CodePrecondition, "courtrequest.transition", "status transition skips a required evidence stage")
 	}
 	result := value.Clone()
 	result.Status = next
